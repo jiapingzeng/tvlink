@@ -19,6 +19,9 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # to see the approval rule
     outputs:
       build: ${{ steps.plan.outputs.build }}
       version: ${{ steps.plan.outputs.version }}
@@ -46,6 +49,12 @@ jobs:
               echo "::error::$tag exists already. Raise the version in Cargo.toml first"; exit 1
             fi
             [ "$HAS_KEY" = true ] || { echo "::error::Add the TVLINK_RELEASE_KEY secret first (see CONTRIBUTING.md)"; exit 1; }
+            # GitHub makes a missing environment by itself, without anyone who has to approve.
+            rules=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq '.protection_rules[].type' 2>/dev/null || true)
+            case $rules in
+              *required_reviewers*) ;;
+              *) echo "::error::Add a required reviewer to the release environment first (see CONTRIBUTING.md)"; exit 1 ;;
+            esac
           else
             version="${current%.*}.$((${current##*.} + 1))-nightly.$(date -u +%Y%m%d%H%M)" tag=nightly
             if [ "$GITHUB_EVENT_NAME" = schedule ]; then
@@ -95,8 +104,22 @@ jobs:
           path: dist/tvlink-*.*
           if-no-files-found: error
 
-  publish:
+  # Waits until the owner approves it.
+  approve:
     needs: [plan, package]
+    if: needs.plan.outputs.tag != 'nightly'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions: {}
+    steps:
+      - run: echo "Approved"
+
+  publish:
+    needs: [plan, package, approve]
+    # Nightlies skip the approval.
+    if: >-
+      !cancelled() && needs.package.result == 'success' &&
+      (needs.approve.result == 'success' || needs.plan.outputs.tag == 'nightly')
     runs-on: ubuntu-24.04
     permissions:
       contents: write

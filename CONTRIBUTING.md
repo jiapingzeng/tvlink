@@ -49,12 +49,16 @@ Once, to turn updates on:
 1. `cargo run -p tvlink-release -- keygen` makes the signing key in `.tvlink/release.key` in your home
    folder. Back it up, and never commit it: without it, installed copies can never be updated again.
 2. Put the public key it prints in `release/channel.toml`.
-3. Add the private key, in base64, as the repository secret `TVLINK_RELEASE_KEY`.
+3. Add the private key, in base64, as the repository secret `TVLINK_RELEASE_KEY`. Releases are signed on
+   GitHub, so apart from the backup no computer needs to keep the key.
+4. In the repository settings, under Environments, make one named `release` with the owner as required
+   reviewer. Stable releases refuse to start without it.
 
 The repository must be public for updates to reach anyone.
 
 - **Stable:** raise `version` in `Cargo.toml` through a pull request, then run the **Release** workflow from
-  the Actions tab with the channel `stable`. It makes the tag. The first release needs no new version.
+  the Actions tab with the channel `stable`. It builds the packages, waits
+  for the owner to approve, then signs, tags and publishes. The first release needs no new version.
 - **Nightly:** made every night from `main` when it changed, or by hand from the Actions tab. Numbered
   after the last stable version, such as `0.3.1-nightly.202612231630` after 0.3.0, so raise `version`
   only for a stable release.
