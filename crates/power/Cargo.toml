@@ -11,7 +11,7 @@ anyhow.workspace = true
 [target.'cfg(windows)'.dependencies]
 tracing.workspace = true
 windows-service = "0.8"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_EventLog", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_Diagnostics_ToolHelp", "Win32_System_EventLog", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_RemoteDesktop", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"

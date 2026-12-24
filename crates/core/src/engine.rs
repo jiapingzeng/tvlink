@@ -41,6 +41,10 @@ pub struct Engine {
     needs_pairing: AtomicBool,
     /// Whether we blanked the panel, so that we only unblank our own doing.
     blanked: AtomicBool,
+    /// Whether the PC is being used from another device.
+    remote: AtomicBool,
+    /// Whether the TV is only off because of that, and should come back afterwards.
+    off_for_remote: AtomicBool,
     /// Stops the background reconnects while the PC is going down.
     going_down: AtomicBool,
     waking: StdMutex<Option<AbortHandle>>,
@@ -81,6 +85,8 @@ impl Engine {
             activity: StdMutex::default(),
             needs_pairing: AtomicBool::new(false),
             blanked: AtomicBool::new(false),
+            remote: AtomicBool::new(false),
+            off_for_remote: AtomicBool::new(false),
             going_down: AtomicBool::new(false),
             waking: StdMutex::default(),
             changing: Mutex::default(),
@@ -180,11 +186,20 @@ impl Engine {
                 c.reset().await;
                 let wanted =
                     if event == PowerEvent::Start { automation.on_at_start } else { automation.on_at_wake };
-                if wanted { self.wake(true).await } else { Ok(()) }
+                if wanted && automation.off_while_remote && self.remote.load(Ordering::SeqCst) {
+                    self.off_for_remote.store(true, Ordering::SeqCst);
+                    Ok(())
+                } else if wanted {
+                    self.wake(true).await
+                } else {
+                    Ok(())
+                }
             }
             PowerEvent::Sleep | PowerEvent::Shutdown | PowerEvent::Restart => {
                 self.cancel_wake();
                 self.going_down.store(true, Ordering::SeqCst);
+                // From here on, waking decides.
+                self.off_for_remote.store(false, Ordering::SeqCst);
                 let wanted = match event {
                     PowerEvent::Sleep => automation.off_at_sleep,
                     PowerEvent::Shutdown => automation.off_at_shutdown,
@@ -195,6 +210,15 @@ impl Engine {
                 } else {
                     Ok(())
                 }
+            }
+            PowerEvent::RemoteStart => {
+                self.remote.store(true, Ordering::SeqCst);
+                if automation.off_while_remote { self.leave_to_remote(&c, &automation).await } else { Ok(()) }
+            }
+            PowerEvent::RemoteEnd => {
+                self.remote.store(false, Ordering::SeqCst);
+                let ours = self.off_for_remote.swap(false, Ordering::SeqCst);
+                if ours && !self.going_down.load(Ordering::SeqCst) { self.wake(true).await } else { Ok(()) }
             }
             PowerEvent::DisplayOff if automation.blank_with_display => {
                 let result = self.blank(&c, &automation).await;
@@ -210,6 +234,23 @@ impl Engine {
             Ok(()) => tracing::info!(?event, "done"),
             Err(error) => tracing::warn!(?event, %error, "TV not updated"),
         }
+    }
+
+    /// Turns the TV off for as long as the PC is used from another device.
+    async fn leave_to_remote(&self, c: &Controller, automation: &Automation) -> Result<(), Error> {
+        // Connecting may be what woke the PC. A TV that is still starting would miss the command.
+        let waking = || self.waking.lock().unwrap().as_ref().is_some_and(|task| !task.is_finished());
+        while waking() {
+            sleep(Duration::from_millis(100)).await;
+        }
+        if self.going_down.load(Ordering::SeqCst) || !self.remote.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        // One that is off already should stay off afterwards.
+        if c.state().await?.power != PowerState::Standby && c.power_off(guard(automation)).await? {
+            self.off_for_remote.store(true, Ordering::SeqCst);
+        }
+        Ok(())
     }
 
     async fn blank(&self, c: &Controller, automation: &Automation) -> Result<(), Error> {
@@ -263,8 +304,12 @@ impl Engine {
                 }).await?;
                 self.needs_pairing.store(false, Ordering::SeqCst);
             }
-            Request::PowerOn => self.wake(false).await?,
+            Request::PowerOn => {
+                self.off_for_remote.store(false, Ordering::SeqCst);
+                self.wake(false).await?;
+            }
             Request::PowerOff => {
+                self.off_for_remote.store(false, Ordering::SeqCst);
                 self.cancel_wake();
                 let _activity = self.begin("Turning off");
                 c.power_off(None).await?;

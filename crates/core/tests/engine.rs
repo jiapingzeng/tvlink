@@ -207,6 +207,63 @@ async fn display_off_blanks_and_display_on_only_undoes_that() {
 }
 
 #[tokio::test]
+async fn the_tv_is_off_while_the_pc_is_used_remotely() {
+    let rig = Rig::paired(Tv::default()).await;
+    rig.engine.on_power(PowerEvent::RemoteStart, LIMIT).await;
+    assert_eq!(rig.power(), "Active", "off by default");
+    rig.engine.on_power(PowerEvent::RemoteEnd, LIMIT).await;
+
+    rig.automation(|a| a.off_while_remote = true).await;
+    rig.engine.on_power(PowerEvent::RemoteStart, LIMIT).await;
+    assert_eq!(rig.power(), "Active Standby");
+    rig.engine.on_power(PowerEvent::RemoteEnd, LIMIT).await;
+    assert_eq!(rig.power(), "Active");
+
+    // Already off: nobody asked for it to come on.
+    rig.ok(Request::PowerOff).await;
+    rig.engine.on_power(PowerEvent::RemoteStart, LIMIT).await;
+    rig.engine.on_power(PowerEvent::RemoteEnd, LIMIT).await;
+    assert_eq!(rig.power(), "Active Standby");
+}
+
+#[tokio::test]
+async fn waking_the_pc_remotely_leaves_the_tv_off_until_the_end() {
+    let rig = Rig::paired(Tv::default()).await;
+    rig.automation(|a| a.off_while_remote = true).await;
+    rig.engine.on_power(PowerEvent::Sleep, LIMIT).await;
+    // Noticed before the wake.
+    rig.engine.on_power(PowerEvent::RemoteStart, LIMIT).await;
+    rig.engine.on_power(PowerEvent::Wake, Duration::MAX).await;
+    assert_eq!(rig.power(), "Active Standby");
+    // Sleeping in the middle of it leaves nothing to bring back.
+    rig.engine.on_power(PowerEvent::Sleep, LIMIT).await;
+    rig.engine.on_power(PowerEvent::RemoteEnd, LIMIT).await;
+    assert_eq!(rig.power(), "Active Standby");
+
+    // Noticed while the TV is still starting.
+    let engine = rig.engine.clone();
+    let wake = tokio::spawn(async move { engine.on_power(PowerEvent::Wake, Duration::MAX).await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    rig.engine.on_power(PowerEvent::RemoteStart, LIMIT).await;
+    wake.await.unwrap();
+    assert_eq!(rig.power(), "Active Standby");
+    rig.engine.on_power(PowerEvent::RemoteEnd, LIMIT).await;
+    assert_eq!(rig.power(), "Active");
+}
+
+#[tokio::test]
+async fn a_choice_made_by_hand_outlasts_remote_use() {
+    let rig = Rig::paired(Tv::default()).await;
+    rig.automation(|a| a.off_while_remote = true).await;
+    rig.engine.on_power(PowerEvent::RemoteStart, LIMIT).await;
+    rig.ok(Request::PowerOn).await;
+    assert_eq!(rig.power(), "Active");
+    rig.ok(Request::PowerOff).await;
+    rig.engine.on_power(PowerEvent::RemoteEnd, LIMIT).await;
+    assert_eq!(rig.power(), "Active Standby");
+}
+
+#[tokio::test]
 async fn a_forgotten_pairing_prompts_once_not_forever() {
     let rig = Rig::paired(Tv { forgetful: true, ..Tv::default() }).await;
     let before = rig.tv.lock().unwrap().registrations;
