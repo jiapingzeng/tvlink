@@ -3,4 +3,4 @@
 stable = "https://github.com/jiapingzeng/tvlink/releases/latest/download"
 nightly = "https://github.com/jiapingzeng/tvlink/releases/download/nightly"
 # Public half of the signing key, written by `cargo run -p tvlink-release -- keygen`.
-key = ""
+key = "80c26e03e08516f4643604631b507028136d44f55da891180c1de65c8f76ab8c"
