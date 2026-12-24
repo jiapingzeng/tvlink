@@ -1,0 +1,166 @@
+name: Release
+# A stable release is started by hand, or by a tag such as v0.3.0. Nightlies come from main, on days with changes.
+on:
+  push:
+    tags: ['v*']
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: What to release
+        type: choice
+        options: [nightly, stable]
+        default: nightly
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      winget: ${{ steps.plan.outputs.winget }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.TVLINK_RELEASE_KEY != '' }}
+          HAS_WINGET: ${{ secrets.WINGET_TOKEN != '' }}
+          CHANNEL: ${{ inputs.channel }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          current=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          build=true
+          if [ "$GITHUB_REF_TYPE" = tag ] || [ "$CHANNEL" = stable ]; then
+            version=$current tag=v$current
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              [ "$GITHUB_REF_NAME" = "v$current" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $current"; exit 1; }
+            elif [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
+              echo "::error::Start stable releases from $DEFAULT_BRANCH"; exit 1
+            elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+              echo "::error::$tag exists already. Raise the version in Cargo.toml first"; exit 1
+            fi
+            [ "$HAS_KEY" = true ] || { echo "::error::Add the TVLINK_RELEASE_KEY secret first (see CONTRIBUTING.md)"; exit 1; }
+          else
+            version="${current%.*}.$((${current##*.} + 1))-nightly.$(date -u +%Y%m%d%H%M)" tag=nightly
+            if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+              last=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly" --jq .object.sha 2>/dev/null || true)
+              if [ "$HAS_KEY" != true ] || [ "$last" = "$GITHUB_SHA" ]; then build=false; fi
+            fi
+          fi
+          winget=false
+          if [ "$tag" != nightly ]; then
+            winget=$HAS_WINGET
+            [ "$winget" = true ] || echo "::notice::Not sent to winget: there is no WINGET_TOKEN secret"
+          fi
+          printf 'build=%s\nversion=%s\ntag=%s\nwinget=%s\n' "$build" "$version" "$tag" "$winget" | tee -a "$GITHUB_OUTPUT"
+
+  package:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    env:
+      TVLINK_VERSION: ${{ needs.plan.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: ./release/linux-deps.sh
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - if: runner.os != 'Windows'
+        run: ./release/package.sh
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+          $version = $env:TVLINK_VERSION
+          ./release/build.ps1 -Nightly:($version -like '*-nightly.*') -Version $version
+          if ($version -like '*-nightly.*') { Move-Item dist/nightly/* dist/ }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tvlink-${{ matrix.target }}
+          path: dist/tvlink-*.*
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      TVLINK_VERSION: ${{ needs.plan.outputs.version }}
+      KEY: ${{ secrets.TVLINK_RELEASE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      # Only this job sees the key.
+      - name: Sign
+        run: |
+          [ -n "$KEY" ] || { echo "::notice::Nothing published: there is no TVLINK_RELEASE_KEY secret. The packages are attached to this run."; exit 0; }
+          printf %s "$KEY" | base64 -d > "$RUNNER_TEMP/release.key"
+          TVLINK_RELEASE_KEY="$RUNNER_TEMP/release.key" cargo run --release --locked -p tvlink-release -- sign "dist/tvlink-$TVLINK_VERSION-x64-setup.exe"
+          rm "$RUNNER_TEMP/release.key"
+          echo "SIGNED=true" >> "$GITHUB_ENV"
+      - name: Publish
+        if: env.SIGNED == 'true'
+        run: |
+          if [ "$TAG" = nightly ]; then
+            gh release delete nightly --yes --cleanup-tag 2>/dev/null || true
+            gh release create nightly dist/* --prerelease --target "$GITHUB_SHA" --title "Nightly $TVLINK_VERSION" --notes "The newest changes, with less testing."
+          else
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "tvlink $TVLINK_VERSION" --generate-notes
+          fi
+      - name: Update Homebrew and winget files
+        if: env.SIGNED == 'true' && env.TAG != 'nightly'
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch -q --depth 1 origin "$BRANCH" && git switch -q -C "$BRANCH" FETCH_HEAD
+          sh release/manifests.sh "$TVLINK_VERSION" dist
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula release/winget
+          git commit -qm "Update Homebrew and winget files to $TVLINK_VERSION"
+          git push -q origin "$BRANCH"
+      - if: env.SIGNED == 'true' && env.TAG != 'nightly'
+        uses: actions/upload-artifact@v4
+        with:
+          name: winget
+          path: release/winget
+          if-no-files-found: error
+
+  # Asks Microsoft to list the release. Their checks, and sometimes a person, decide.
+  winget:
+    needs: [plan, publish]
+    if: needs.plan.outputs.winget == 'true'
+    runs-on: windows-latest
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: winget, path: manifests }
+      - shell: pwsh
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          $signature = Get-AuthenticodeSignature wingetcreate.exe
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike '*O=Microsoft Corporation*') { throw 'wingetcreate is not signed by Microsoft' }
+          ./wingetcreate.exe submit --no-open --prtitle "jiapingzeng.tvlink version $env:VERSION" manifests
+          if ($LASTEXITCODE) { throw 'Sending the request failed' }

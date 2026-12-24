@@ -1,0 +1,15 @@
+[package]
+name = "tvlink-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tvlink"
+path = "src/main.rs"
+
+[dependencies]
+tvlink-core.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+clap = { version = "4", features = ["derive"] }

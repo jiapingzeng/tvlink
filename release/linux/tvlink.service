@@ -1,0 +1,17 @@
+[Unit]
+Description=tvlink TV control
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/tvlinkd run
+Restart=on-failure
+RestartSec=5
+StateDirectory=tvlink
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

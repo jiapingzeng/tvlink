@@ -1,0 +1,6 @@
+# Where tvlink looks for updates: the folders that hold latest.json.
+# Updates are off while `key` is empty.
+stable = "https://github.com/jiapingzeng/tvlink/releases/latest/download"
+nightly = "https://github.com/jiapingzeng/tvlink/releases/download/nightly"
+# Public half of the signing key, written by `cargo run -p tvlink-release -- keygen`.
+key = ""

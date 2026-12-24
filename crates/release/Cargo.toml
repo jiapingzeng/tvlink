@@ -1,0 +1,13 @@
+[package]
+name = "tvlink-release"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Signs tvlink releases"
+
+[dependencies]
+tvlink-core.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+ring = "0.17"

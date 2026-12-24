@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=tvlink
+Comment=Control an LG TV used as a monitor
+Exec=/usr/local/bin/tvlink-app
+Terminal=false
+Categories=Settings;HardwareSettings;
