@@ -5,6 +5,7 @@ Use your LG TV as a computer monitor without reaching for the remote.
 ![tvlink's window, with profiles, picture mode, brightness and volume](docs/home.png)
 
 - The TV turns on and off with your computer.
+- It can stay off while you stream from the computer with Sunshine or use remote desktop (Windows).
 - It runs quietly in the background as a service, so this works even when the tvlink window is closed.
 - Change picture and game settings from your desktop.
 - Make profiles for your display and TV, and switch by hand or when a program starts (Windows).

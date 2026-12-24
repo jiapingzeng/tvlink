@@ -39,13 +39,15 @@ use windows_service::{
     service_dispatcher,
 };
 
-use crate::{Handler, PowerEvent};
+use crate::{Handler, PowerEvent, remote};
 
 pub const SERVICE_NAME: &str = "tvlink";
 
 /// Windows allows a service about two seconds to react to a suspend.
 const SLEEP_LIMIT: Duration = Duration::from_millis(1800);
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(6);
+/// How often to look whether someone uses the PC from elsewhere.
+const LOOK: Duration = Duration::from_secs(2);
 
 type Setup = Box<dyn FnOnce() -> Result<Box<dyn Handler>> + Send>;
 static SETUP: Mutex<Option<Setup>> = Mutex::new(None);
@@ -153,6 +155,16 @@ fn service() -> Result<()> {
             tracing::warn!(%error, "no display notifications");
         }
         handle.set_service_status(state(ServiceState::Running, Duration::ZERO))?;
+        let watcher = handler.clone();
+        std::thread::spawn(move || {
+            let mut watch = remote::Watch::default();
+            loop {
+                if let (Some(started), Some(handler)) = (watch.look(remote::in_use()), watcher.get()) {
+                    handler(if started { PowerEvent::RemoteStart } else { PowerEvent::RemoteEnd }, Duration::MAX);
+                }
+                std::thread::sleep(LOOK);
+            }
+        });
         let start = handler.clone();
         std::thread::spawn(move || {
             if let Some(handler) = start.get() {

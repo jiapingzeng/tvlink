@@ -15,6 +15,9 @@ pub enum PowerEvent {
     Restart,
     DisplayOff,
     DisplayOn,
+    /// Someone started using the PC from another device, by streaming or remote desktop.
+    RemoteStart,
+    RemoteEnd,
 }
 
 /// Called for each event. For `Sleep`, `Shutdown` and `Restart` the OS is held up
@@ -22,6 +25,8 @@ pub enum PowerEvent {
 pub trait Handler: Fn(PowerEvent, Duration) + Send + Sync + 'static {}
 impl<T: Fn(PowerEvent, Duration) + Send + Sync + 'static> Handler for T {}
 
+#[cfg(windows)]
+mod remote;
 #[cfg(windows)]
 pub mod windows;
 
