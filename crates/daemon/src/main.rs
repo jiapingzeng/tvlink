@@ -5,7 +5,7 @@ mod install;
 
 use std::{sync::Arc, time::Duration};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use tvlink_core::{config, engine::Engine, ipc};
 use tvlink_power::{Handler, PowerEvent};
 
@@ -37,7 +37,10 @@ fn main() -> Result<()> {
         Some("uninstall") => install::uninstall(),
         // Used by the app.
         #[cfg(windows)]
-        Some("update") => install::update(std::path::Path::new(&std::env::args_os().nth(2).context("no folder given")?)),
+        Some("update") => match std::env::args_os().nth(2) {
+            Some(folder) => install::update(folder.as_ref()),
+            None => bail!("no folder given"),
+        },
         Some("--version") => {
             println!("tvlinkd {}", tvlink_core::update::VERSION);
             Ok(())
