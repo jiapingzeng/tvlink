@@ -354,12 +354,14 @@ impl Panel {
         let known = a.pc_input.is_some();
         let on: &[(&str, Field, bool)] = &[
             ("When the PC starts", |a| &mut a.on_at_start, true),
-            ("When the PC wakes", |a| &mut a.on_at_wake, true),
+            ("When the PC or its display wakes", |a| &mut a.on_at_wake, true),
         ];
         let off: &[(&str, Field, bool)] = &[
             ("When the PC shuts down", |a| &mut a.off_at_shutdown, true),
             ("When the PC sleeps", |a| &mut a.off_at_sleep, true),
+            ("While someone streams or uses this PC remotely", |a| &mut a.off_while_remote, true),
         ];
+        let off = if cfg!(windows) { off } else { &off[..2] };
         let input: &[(&str, Field, bool)] = &[
             ("Leave the TV alone while it shows another input", |a| &mut a.only_if_pc_input, known),
         ];

@@ -66,6 +66,8 @@ pub struct Automation {
     pub off_at_shutdown: bool,
     pub off_at_sleep: bool,
     pub off_at_restart: bool,
+    /// Off while the PC is used from another device.
+    pub off_while_remote: bool,
     /// Blank the panel while the OS has the display switched off.
     pub blank_with_display: bool,
     /// The input this PC is plugged into, such as `HDMI_1`.
@@ -84,6 +86,7 @@ impl Default for Automation {
             off_at_shutdown: true,
             off_at_sleep: true,
             off_at_restart: false,
+            off_while_remote: false,
             blank_with_display: false,
             pc_input: None,
             only_if_pc_input: true,
