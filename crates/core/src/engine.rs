@@ -41,6 +41,9 @@ pub struct Engine {
     needs_pairing: AtomicBool,
     /// Whether we blanked the panel, so that we only unblank our own doing.
     blanked: AtomicBool,
+    /// Whether the TV was showing the PC when the OS switched the display off. Without
+    /// a signal it turns itself off after a while, and should then come back.
+    lost_signal: AtomicBool,
     /// Whether the PC is being used from another device.
     remote: AtomicBool,
     /// Whether the TV is only off because of that, and should come back afterwards.
@@ -85,6 +88,7 @@ impl Engine {
             activity: StdMutex::default(),
             needs_pairing: AtomicBool::new(false),
             blanked: AtomicBool::new(false),
+            lost_signal: AtomicBool::new(false),
             remote: AtomicBool::new(false),
             off_for_remote: AtomicBool::new(false),
             going_down: AtomicBool::new(false),
@@ -186,20 +190,14 @@ impl Engine {
                 c.reset().await;
                 let wanted =
                     if event == PowerEvent::Start { automation.on_at_start } else { automation.on_at_wake };
-                if wanted && automation.off_while_remote && self.remote.load(Ordering::SeqCst) {
-                    self.off_for_remote.store(true, Ordering::SeqCst);
-                    Ok(())
-                } else if wanted {
-                    self.wake(true).await
-                } else {
-                    Ok(())
-                }
+                if wanted { self.wake_unless_remote(&automation, true).await } else { Ok(()) }
             }
             PowerEvent::Sleep | PowerEvent::Shutdown | PowerEvent::Restart => {
                 self.cancel_wake();
                 self.going_down.store(true, Ordering::SeqCst);
                 // From here on, waking decides.
                 self.off_for_remote.store(false, Ordering::SeqCst);
+                self.lost_signal.store(false, Ordering::SeqCst);
                 let wanted = match event {
                     PowerEvent::Sleep => automation.off_at_sleep,
                     PowerEvent::Shutdown => automation.off_at_shutdown,
@@ -220,20 +218,56 @@ impl Engine {
                 let ours = self.off_for_remote.swap(false, Ordering::SeqCst);
                 if ours && !self.going_down.load(Ordering::SeqCst) { self.wake(true).await } else { Ok(()) }
             }
-            PowerEvent::DisplayOff if automation.blank_with_display => {
-                let result = self.blank(&c, &automation).await;
-                if result.is_ok() {
-                    self.blanked.store(true, Ordering::SeqCst);
+            PowerEvent::DisplayOff => {
+                let showing = automation.on_at_wake && self.shows_pc(&c, &automation).await;
+                // The PC may have gone to sleep in the meantime.
+                let showing = showing && !self.going_down.load(Ordering::SeqCst);
+                self.lost_signal.store(showing, Ordering::SeqCst);
+                if automation.blank_with_display {
+                    let result = self.blank(&c, &automation).await;
+                    if result.is_ok() {
+                        self.blanked.store(true, Ordering::SeqCst);
+                    }
+                    result
+                } else {
+                    Ok(())
                 }
-                result
             }
-            PowerEvent::DisplayOn if self.blanked.swap(false, Ordering::SeqCst) => c.set_screen(true).await,
-            PowerEvent::DisplayOff | PowerEvent::DisplayOn => Ok(()),
+            PowerEvent::DisplayOn => {
+                let blanked = self.blanked.swap(false, Ordering::SeqCst);
+                let lost_signal = self.lost_signal.swap(false, Ordering::SeqCst);
+                if lost_signal && automation.on_at_wake {
+                    let state = within(Duration::from_millis(1500), c.state()).await;
+                    let on = state.is_ok_and(|s| matches!(s.power, PowerState::On | PowerState::ScreenOff));
+                    // Also for a TV that is on, since it may be about to turn off. One that
+                    // stayed on keeps the input it shows.
+                    self.wake_unless_remote(&automation, !on).await
+                } else if blanked {
+                    c.set_screen(true).await
+                } else {
+                    Ok(())
+                }
+            }
         };
         match result {
             Ok(()) => tracing::info!(?event, "done"),
             Err(error) => tracing::warn!(?event, %error, "TV not updated"),
         }
+    }
+
+    /// Turns the TV on, or leaves that for when the PC is no longer used from another device.
+    async fn wake_unless_remote(self: &Arc<Self>, automation: &Automation, select_input: bool) -> Result<(), Error> {
+        if automation.off_while_remote && self.remote.load(Ordering::SeqCst) {
+            self.off_for_remote.store(true, Ordering::SeqCst);
+            return Ok(());
+        }
+        self.wake(select_input).await
+    }
+
+    async fn shows_pc(&self, c: &Controller, automation: &Automation) -> bool {
+        c.state().await.is_ok_and(|state| {
+            state.power == PowerState::On && guard(automation).is_none_or(|wanted| state.input.as_deref() == Some(wanted))
+        })
     }
 
     /// Turns the TV off for as long as the PC is used from another device.
@@ -310,6 +344,7 @@ impl Engine {
             }
             Request::PowerOff => {
                 self.off_for_remote.store(false, Ordering::SeqCst);
+                self.lost_signal.store(false, Ordering::SeqCst);
                 self.cancel_wake();
                 let _activity = self.begin("Turning off");
                 c.power_off(None).await?;

@@ -207,6 +207,66 @@ async fn display_off_blanks_and_display_on_only_undoes_that() {
 }
 
 #[tokio::test]
+async fn a_tv_that_turned_itself_off_comes_back_with_the_display() {
+    for (blank, wanted, after) in [(false, true, "Active"), (true, true, "Active"), (false, false, "Active Standby")] {
+        let rig = Rig::paired(Tv::default()).await;
+        rig.automation(|a| (a.blank_with_display, a.on_at_wake) = (blank, wanted)).await;
+        rig.engine.on_power(PowerEvent::DisplayOff, LIMIT).await;
+        rig.tv.lock().unwrap().power = "Active Standby".into();
+        rig.engine.on_power(PowerEvent::DisplayOn, LIMIT).await;
+        assert_eq!(rig.power(), after, "blank {blank}, wanted {wanted}");
+    }
+}
+
+#[tokio::test]
+async fn the_display_only_wakes_a_tv_that_was_showing_the_pc() {
+    // Off already.
+    let rig = Rig::paired(Tv { power: "Active Standby".into(), ..Tv::default() }).await;
+    rig.engine.on_power(PowerEvent::DisplayOff, LIMIT).await;
+    rig.engine.on_power(PowerEvent::DisplayOn, LIMIT).await;
+    assert_eq!(rig.power(), "Active Standby");
+
+    // Showing something else.
+    let rig = Rig::paired(Tv { app: "netflix".into(), ..Tv::default() }).await;
+    rig.automation(|a| a.pc_input = Some("HDMI_1".into())).await;
+    rig.engine.on_power(PowerEvent::DisplayOff, LIMIT).await;
+    rig.tv.lock().unwrap().power = "Active Standby".into();
+    rig.engine.on_power(PowerEvent::DisplayOn, LIMIT).await;
+    assert_eq!(rig.power(), "Active Standby");
+
+    // Turned off by hand in the meantime.
+    let rig = Rig::paired(Tv::default()).await;
+    rig.engine.on_power(PowerEvent::DisplayOff, LIMIT).await;
+    rig.ok(Request::PowerOff).await;
+    rig.engine.on_power(PowerEvent::DisplayOn, LIMIT).await;
+    assert_eq!(rig.power(), "Active Standby");
+}
+
+#[tokio::test]
+async fn a_tv_that_stayed_on_keeps_its_input_when_the_display_returns() {
+    let rig = Rig::paired(Tv::default()).await;
+    rig.automation(|a| (a.pc_input, a.select_pc_input) = (Some("HDMI_1".into()), true)).await;
+    rig.engine.on_power(PowerEvent::DisplayOff, LIMIT).await;
+    rig.tv.lock().unwrap().app = "netflix".into();
+    rig.engine.on_power(PowerEvent::DisplayOn, LIMIT).await;
+    assert_eq!(rig.power(), "Active");
+    assert_eq!(rig.tv.lock().unwrap().app, "netflix");
+}
+
+#[tokio::test]
+async fn the_display_returning_for_remote_use_leaves_the_tv_off_until_the_end() {
+    let rig = Rig::paired(Tv::default()).await;
+    rig.automation(|a| a.off_while_remote = true).await;
+    rig.engine.on_power(PowerEvent::DisplayOff, LIMIT).await;
+    rig.tv.lock().unwrap().power = "Active Standby".into();
+    rig.engine.on_power(PowerEvent::RemoteStart, LIMIT).await;
+    rig.engine.on_power(PowerEvent::DisplayOn, LIMIT).await;
+    assert_eq!(rig.power(), "Active Standby");
+    rig.engine.on_power(PowerEvent::RemoteEnd, LIMIT).await;
+    assert_eq!(rig.power(), "Active");
+}
+
+#[tokio::test]
 async fn the_tv_is_off_while_the_pc_is_used_remotely() {
     let rig = Rig::paired(Tv::default()).await;
     rig.engine.on_power(PowerEvent::RemoteStart, LIMIT).await;
