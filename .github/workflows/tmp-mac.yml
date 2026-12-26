@@ -1,0 +1,24 @@
+name: Temporary Mac package test
+on:
+  push:
+    branches: [tmp-mac-package-test]
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    runs-on: macos-26-intel
+    env:
+      TARGET: ${{ matrix.target }}
+      TVLINK_VERSION: 0.0.0-test
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - run: ./release/package.sh
+      - run: |
+          mkdir out && tar -C out -xzf dist/tvlink-*.tar.gz && cd out/*
+          ls -lR .
+          for p in tvlink tvlinkd tvlink.app/Contents/MacOS/tvlink-app; do lipo -archs "$p"; codesign -dv "$p"; codesign --verify --strict "$p"; done
