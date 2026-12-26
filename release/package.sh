@@ -39,7 +39,10 @@ case $target in
 </plist>
 PLIST
     # Not a developer signature: macOS on Apple silicon refuses to run code without any.
-    codesign --force --sign - "$out/tvlink.app"
+    for program in "$out/tvlink" "$out/tvlinkd" "$out/tvlink.app"; do
+        codesign --force --sign - "$program"
+        codesign --verify --strict "$program"
+    done
     ;;
 *) echo "no package for $target" >&2; exit 1 ;;
 esac

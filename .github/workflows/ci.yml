@@ -23,4 +23,9 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
+      # Only compiled here. apple-silicon.yml also runs the tests on one.
+      - if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo clippy --workspace --all-targets --locked --keep-going --target aarch64-apple-darwin -- -D warnings
       - run: cargo test --workspace --locked
