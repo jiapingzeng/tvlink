@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows only for now. To check the others again, add ubuntu-24.04 and macos-latest.
-        os: [windows-latest]
+        # An Intel Mac, because GitHub often has no Apple Silicon one free.
+        os: [windows-latest, ubuntu-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
